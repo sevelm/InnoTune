@@ -30,6 +30,85 @@
 ################################################################################
 ################################################################################
 
+# Stage all backup files from one commit before publishing any of them. On the
+# one known upgrade path, leave existing packages, services and fan settings alone.
+install_backup_files() (
+    set -e
+    checkout=/opt/innotune/update/cache/InnoTune
+    helperdir=/usr/local/lib/innotune
+    gitcmd=(/usr/bin/git --no-replace-objects -c "safe.directory=$checkout" -C "$checkout")
+    revision=${2:-}
+    if [[ -z "$revision" ]]; then revision=$("${gitcmd[@]}" rev-parse --verify 'HEAD^{commit}'); fi
+    [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+    sources=(innotune_backup.py)
+    targets=("$helperdir/innotune_backup.py")
+    if [[ "$1" == --backup-only ]]; then
+        for path in InnoControl/scripts/download.php InnoControl/scripts/upload.php InnoControl/subpages/docs.php sudoscript.sh version.txt; do
+            sources+=("webif/$path")
+            targets+=("/var/www/$path")
+        done
+    fi
+
+    install -d -o root -g root -m 0755 "$helperdir"
+    stage=$(mktemp -d "$helperdir/.backup.XXXXXXXX")
+    published=0
+    cleanup() {
+        local status=$? i
+        trap - EXIT HUP INT TERM
+        if (( status != 0 )); then
+            for ((i=published-1; i>=0; i--)); do
+                if [[ -f "$stage/old$i" ]]; then
+                    mv -fT -- "$stage/old$i" "${targets[i]}" || exit 1
+                else
+                    rm -f -- "${targets[i]}" || exit 1
+                fi
+            done
+        fi
+        rm -rf -- "$stage"
+        exit "$status"
+    }
+    trap cleanup EXIT
+    trap 'exit 1' HUP INT TERM
+
+    for i in "${!sources[@]}"; do
+        file=$stage/new$i
+        target=${targets[i]}
+        blob=$("${gitcmd[@]}" rev-parse --verify "$revision:${sources[i]}")
+        [[ "$blob" =~ ^[0-9a-f]{40}$ ]]
+        "${gitcmd[@]}" cat-file blob "$blob" > "$file"
+        [[ "$(/usr/bin/git hash-object --no-filters "$file")" == "$blob" ]]
+        # rename() must be atomic, including when restoring an earlier file.
+        [[ "$(stat -c %d "$stage")" == "$(stat -c %d "$(dirname "$target")")" ]]
+        if [[ -e "$target" || -L "$target" ]]; then
+            [[ -f "$target" && ! -L "$target" ]]
+            cp -p -- "$target" "$stage/old$i"
+        fi
+        case "${sources[i]}" in
+            innotune_backup.py) chmod 0644 "$file" ;;
+            webif/sudoscript.sh) chmod 0755 "$file" ;;
+            *)
+                chown --reference="$target" "$file"
+                chmod 0644 "$file" ;;
+        esac
+        if [[ "${sources[i]}" == webif/version.txt ]]; then
+            [[ "$(cat "$file")" == 'V.2026.12.11-004' ]]
+        fi
+    done
+    for i in "${!targets[@]}"; do
+        published=$((i + 1))
+        mv -fT -- "$stage/new$i" "${targets[i]}"
+    done
+)
+install_backup_files "$@"
+if [[ $? -ne 0 ]]; then
+    echo "Fehler beim Installieren der Sicherungsfunktion" | tee /opt/innotune/settings/updatestatus.txt >&2
+    exit 74
+fi
+if [[ "$1" == --backup-only ]]; then
+    echo "100% - Sicherungsfunktion aktualisiert" > /opt/innotune/settings/updatestatus.txt
+    exit 0
+fi
+
 echo "running generic update"
 echo "10% - starting generic update" > /opt/innotune/settings/updatestatus.txt
 

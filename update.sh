@@ -32,8 +32,24 @@
 
 echo "running latest update"
 
+# This release only updates the backup facility on the last Tinkerboard image.
+checkout=/opt/innotune/update/cache/InnoTune
+if [[ "$(cat /var/www/version.txt)" == 'V.2026.22.05-001' ]]; then
+    gitcmd=(/usr/bin/git --no-replace-objects -c "safe.directory=$checkout" -C "$checkout")
+    if ! revision=$("${gitcmd[@]}" rev-parse --verify 'HEAD^{commit}') ||
+       [[ ! "$revision" =~ ^[0-9a-f]{40}$ ]] ||
+       ! target=$("${gitcmd[@]}" cat-file blob "$revision:version.txt"); then
+        echo "Fehler beim Lesen der Updateversion" | tee /opt/innotune/settings/updatestatus.txt >&2
+        exit 74
+    fi
+    if [[ "$target" == 'V.2026.12.11-004' ]]; then
+        exec "$checkout/webif/update/generic.sh" --backup-only "$revision"
+    fi
+fi
+
 # generic commands for every update
 /opt/innotune/update/cache/InnoTune/webif/update/generic.sh
+if [[ $? -eq 74 ]]; then exit 74; fi
 
 # run the latest update scripts version that is not installed yet
 # the cnt number should select the script updateXXX, where XXX = cnt + 1

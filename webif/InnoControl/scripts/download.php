@@ -21,39 +21,46 @@
  *  file: name of the requested file
  *
  ******************************************************************************/
-/**
- * Created by PhpStorm.
- * User: Julian
- * Date: 03.09.2016
- * Time: 18:33
- */
-// Uebergabewert welches File eingelesen werden soll: loxone,virtuelle_ausgaenge,..
-$file = $_GET['file'];
-
-if (strcmp($file, "loxone") == 0) {
-    $file = '/var/www/InnoControl/download/InnoTune.Loxone';
-    header('Content-Type: application/loxone');
-}
-if ($file=="virtuelle_ausgaenge") {
-    $file = '/var/www/InnoControl/download/innotune_vorlage_virtuelle_ausgaenge.zip';
-    header('Content-Type: application/zip');
-}
-if($file=="settings"){
-    exec("sudo /var/www/sudoscript.sh store_settings");
-    $file = '/var/www/upload_download/settings.zip';
-    header('Content-Type: application/zip');
+function downloadError($code, $message) {
+    http_response_code($code);
+    header('Content-Type: text/plain; charset=UTF-8');
+    exit($message);
 }
 
-header('Pragma: public');
-header('Expires: 0');
-header('Cache-Control: must-revalidate, post-check=0, pre-check=0');
-header('Cache-Control: private', false); // required for certain browsers
+$file = isset($_GET['file']) ? $_GET['file'] : '';
+if ($file === 'settings') {
+    session_start();
+    $loggedIn = !empty($_SESSION['logged_in']);
+    session_write_close();
+    if (!$loggedIn) downloadError(403, 'Bitte zuerst in InnoControl anmelden.');
 
-header('Content-Disposition: attachment; filename="'. basename($file) . '";');
-header('Content-Transfer-Encoding: binary');
-header('Content-Length: ' . filesize($file));
+    $stream = tmpfile();
+    if (!$stream) downloadError(500, 'Kein Speicherplatz für die Sicherung verfügbar.');
+    // Send download headers only after the exporter has finished the complete ZIP.
+    $descriptors = array(0 => array('file', '/dev/null', 'r'), 1 => $stream,
+                         2 => array('file', 'php://stderr', 'w'));
+    $process = proc_open('/usr/bin/sudo -n /var/www/sudoscript.sh store_settings', $descriptors, $pipes);
+    if (!is_resource($process) || proc_close($process) !== 0 || !rewind($stream)) {
+        downloadError(500, 'Die Sicherung konnte nicht erstellt werden.');
+    }
+    $name = 'settings.zip';
+    $type = 'application/zip';
+} else {
+    $downloads = array(
+        'loxone' => array('InnoTune.Loxone', 'application/loxone'),
+        'virtuelle_ausgaenge' => array('innotune_vorlage_virtuelle_ausgaenge.zip', 'application/zip')
+    );
+    if (!is_string($file) || !isset($downloads[$file])) downloadError(404, 'Download nicht gefunden.');
+    list($name, $type) = $downloads[$file];
+    $stream = fopen(__DIR__ . '/../download/' . $name, 'rb');
+    if (!$stream) downloadError(404, 'Download nicht gefunden.');
+}
 
-readfile($file);
-
-exit;
-?>
+$stat = fstat($stream);
+if (!$stat || $stat['size'] <= 0) downloadError(500, 'Die Download-Datei ist leer.');
+header('Content-Type: ' . $type);
+header('Content-Disposition: attachment; filename="' . $name . '"');
+header('Content-Length: ' . $stat['size']);
+header('Cache-Control: private, no-store');
+fpassthru($stream);
+fclose($stream);

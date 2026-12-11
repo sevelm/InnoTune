@@ -114,7 +114,7 @@ $kernel_local = exec("uname -r");
           <h2 class="mdl-card__title-text">Sicherung exportieren</h2>
       </div>
       <div class="mdl-card__supporting-text">
-          <h5>Einstellungen auf PC Sichern</h5>
+          <h5>Einstellungen und MPD-Playlists auf dem PC sichern</h5>
           <br>
       </div>
       <div class="mdl-card__actions mdl-card--border">
@@ -127,8 +127,8 @@ $kernel_local = exec("uname -r");
           <button class="mdl-button mdl-button--icon mdl-js-button mdl-js-ripple-effect">
               <i class="material-icons">info</i>
               <md-tooltip md-direction="bottom">
-                  Hier können Sie ein Backup der Einstellungen speichern, damit diese zu<br>
-                  einem späteren Zeitpunkt wieder importiert werden können.<br><br>
+                  Die Sicherung enthält Playlist-Namen, Lautstärken, MPD-Titellisten<br>
+                  und die darin verwendeten lokalen Audiodateien.<br><br>
                   Des Weiteren benötigen Sie das Backup für den Loxone-Integrator.
               </md-tooltip>
           </button>
@@ -139,21 +139,22 @@ $kernel_local = exec("uname -r");
           <h2 class="mdl-card__title-text">Sicherung importieren</h2>
       </div>
       <div class="mdl-card__supporting-text">
-          <h5>Einstellung in InnoTune importieren.</h5>
-          Wichtig! Dateiname: <b>settings.zip</b>
+          <h5>InnoTune-Sicherung wiederherstellen</h5>
+          Die Sicherung ersetzt die Einstellungen, auch für das Netzwerk. Bei neuen Sicherungen ersetzt sie zusätzlich die gespeicherten MPD-Playlists.<br><br>
+          Datei <b>settings.zip</b> auswählen (maximal 128 MiB).
           <br/>
           <br>
           <div class="mdl-card__actions mdl-card--border">
               <form enctype="multipart/form-data" action="scripts/upload.php?settings_upload" method="POST">
-                  <input type="hidden" name="MAX_FILE_SIZE" value="512000"/>
                   <label class="mdl-button">
-                      <input name="userfile" id="userfile" type="file" accept="settings.zip" ng-click="settingsupload=1"/>
+                      <input name="userfile" id="settings-file" type="file" accept=".zip,application/zip" ng-click="settingsupload=1"/>
                       Settings importieren
                   </label>
-                  <span id="display-text"></span>
+                  <span class="settings-filename"></span>
                   <button id="settings_upload" type="submit" disabled name="settings_upload" value="Wiederherstellen"
                           class="mdl-button mdl-button--colored mdl-js-button mdl-js-ripple-effect">Wiederherstellen
                   </button>
+                  <p id="restore-status" role="status" aria-live="polite"></p>
 
               </form>
           </div>
@@ -243,8 +244,38 @@ $kernel_local = exec("uname -r");
 </div>
 
 <script type="application/javascript">
-    document.getElementById('userfile').onchange = function () {
-        document.getElementById('display-text').textContent = document.getElementById('userfile').value.split(/(\\|\/)/g).pop();
-        document.getElementById('settings_upload').disabled = document.getElementById('userfile').value.split(/(\\|\/)/g).pop().trim() !== "settings.zip";
-    }
+    Array.prototype.forEach.call(document.querySelectorAll('form[action*="?settings_upload"]'), function (form) {
+        var picker = form.elements.userfile;
+        var button = form.querySelector('button[type="submit"]');
+        var status = form.querySelector('[role="status"]');
+        picker.onchange = function () {
+            var file = picker.files[0];
+            form.querySelector('.settings-filename').textContent = file ? file.name : '';
+            button.disabled = !file || file.name !== 'settings.zip' || file.size > 128 * 1024 * 1024;
+            status.textContent = file && button.disabled ? 'Bitte eine settings.zip bis 128 MiB auswählen.' : '';
+        };
+        form.onsubmit = function (event) {
+            event.preventDefault();
+            if (button.disabled) return;
+            var file = picker.files[0];
+            var request = new XMLHttpRequest();
+            request.open('POST', form.action);
+            request.setRequestHeader('Content-Type', 'application/zip');
+            button.disabled = true;
+            picker.disabled = true;
+            status.textContent = 'Sicherung wird übertragen und wiederhergestellt …';
+            request.onload = function () {
+                var isText = (request.getResponseHeader('Content-Type') || '').indexOf('text/plain') === 0;
+                status.textContent = isText ? request.responseText : 'Unerwartete Antwort des Servers. Bitte Anmeldung und Sicherung prüfen.';
+                if (!isText || request.status !== 200) button.disabled = false;
+                picker.disabled = false;
+            };
+            request.onerror = function () {
+                status.textContent = 'Verbindung unterbrochen. Bitte den Stand auf dem Server prüfen.';
+                picker.disabled = false;
+                button.disabled = false;
+            };
+            request.send(file);
+        };
+    });
 </script>

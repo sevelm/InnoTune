@@ -58,4 +58,5 @@ chmod +x InnoTune/update.sh
 
 # Run the downloaded update script
 ./InnoTune/update.sh > /var/www/InnoControl/log/update.log
+if [[ $? -eq 74 ]]; then exit 74; fi
 echo "1" > /opt/innotune/settings/validate.txt
